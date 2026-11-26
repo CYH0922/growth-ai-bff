@@ -1,0 +1,12 @@
+{
+  "name": "growth-site-bff",
+  "version": "1.0.0",
+  "private": true,
+  "description": "个人成长网站后端 BFF：保存加密 API Key + OpenAI 兼容流式代理",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.0"
+  }
+}
