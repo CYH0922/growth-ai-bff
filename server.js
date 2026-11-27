@@ -96,7 +96,15 @@ app.post('/api/balance', async (req, res) => {
       headers: { Authorization: 'Bearer ' + apiKey },
     });
     if (!upstream.ok) {
-      return res.status(upstream.status).json({ error: 'balance_fetch_failed', detail: String(await upstream.text().catch(() => '')).slice(0, 300) });
+      let detail = '';
+      try {
+        const text = await upstream.text();
+        try {
+          const j = JSON.parse(text);
+          detail = (j.error && (j.error.message || j.error.type)) || text;
+        } catch (e) { detail = text; }
+      } catch (e) { detail = ''; }
+      return res.status(upstream.status).json({ error: 'balance_fetch_failed', detail: String(detail).slice(0, 300) });
     }
     const data = await upstream.json();
     // DeepSeek 返回：{ is_available, balance_infos: [{ currency, total_balance, granted_balance, topped_up_balance }] }
