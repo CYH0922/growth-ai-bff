@@ -14,6 +14,13 @@ const MASTER_KEY = crypto
   .update(process.env.MASTER_KEY || 'xc-growth-site-bff-local-fallback-key')
   .digest();
 
+// 管理员默认 Key（访客零配置时使用）
+const DEFAULT_API_KEY = process.env.DEFAULT_API_KEY || '';
+const DEFAULT_BASE_URL = process.env.DEFAULT_BASE_URL || '';
+const DEFAULT_MODEL = process.env.DEFAULT_MODEL || '';
+// 默认总配额（token 数），访客用默认 Key 时的免费额度
+const DEFAULT_QUOTA = parseInt(process.env.DEFAULT_QUOTA || '500000', 10);
+
 function encrypt(text) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', MASTER_KEY, iv);
@@ -44,6 +51,15 @@ app.use((req, res, next) => {
 
 app.get('/health', (req, res) => res.json({ ok: true }));
 
+// 状态：返回默认 Key 是否配置 + 总配额（前端据此显示剩余额度）
+app.get('/api/status', (req, res) => {
+  res.json({
+    defaultConfigured: !!(DEFAULT_API_KEY && DEFAULT_BASE_URL && DEFAULT_MODEL),
+    defaultModel: DEFAULT_MODEL || '',
+    quota: DEFAULT_QUOTA,
+  });
+});
+
 // 加密 API Key：前端拿到密文后自行保存（后端无状态、不落盘）
 app.post('/api/encrypt', (req, res) => {
   const { apiKey } = req.body || {};
@@ -51,26 +67,42 @@ app.post('/api/encrypt', (req, res) => {
   res.json({ encrypted: encrypt(apiKey) });
 });
 
-// 代理 chat：前端传来密文，后端解密后调用第三方 OpenAI 兼容接口（流式转发）
+// 代理 chat：
+// - 前端传 encrypted → 解密用「用户自己的 Key」
+// - 前端不传 encrypted → 用「管理员默认 Key」（访客零配置）
 app.post('/api/chat', async (req, res) => {
   const { encrypted, baseUrl, model, messages } = req.body || {};
-  if (!encrypted || !baseUrl || !model) return res.status(400).json({ error: 'missing params' });
   if (!Array.isArray(messages) || !messages.length) return res.status(400).json({ error: 'missing messages' });
 
   let apiKey;
-  try {
-    apiKey = decrypt(encrypted);
-  } catch (e) {
-    return res.status(400).json({ error: 'invalid encrypted key' });
+  let useBaseUrl;
+  let useModel;
+
+  if (encrypted) {
+    try {
+      apiKey = decrypt(encrypted);
+    } catch (e) {
+      return res.status(400).json({ error: 'invalid encrypted key' });
+    }
+    useBaseUrl = String(baseUrl || '').trim();
+    useModel = String(model || '').trim();
+    if (!useBaseUrl || !useModel) return res.status(400).json({ error: 'missing params' });
+  } else {
+    if (!DEFAULT_API_KEY || !DEFAULT_BASE_URL || !DEFAULT_MODEL) {
+      return res.status(400).json({ error: 'no_default_key' });
+    }
+    apiKey = DEFAULT_API_KEY;
+    useBaseUrl = DEFAULT_BASE_URL;
+    useModel = DEFAULT_MODEL;
   }
 
-  const upstreamUrl = String(baseUrl).replace(/\/+$/, '') + '/chat/completions';
+  const upstreamUrl = useBaseUrl.replace(/\/+$/, '') + '/chat/completions';
   let upstream;
   try {
     upstream = await fetch(upstreamUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-      body: JSON.stringify({ model, messages, stream: true }),
+      body: JSON.stringify({ model: useModel, messages, stream: true, stream_options: { include_usage: true } }),
     });
   } catch (e) {
     return res.status(502).json({ error: 'upstream_unreachable' });
