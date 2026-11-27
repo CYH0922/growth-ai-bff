@@ -67,6 +67,45 @@ app.post('/api/encrypt', (req, res) => {
   res.json({ encrypted: encrypt(apiKey) });
 });
 
+// 查询余额：用「用户自己的 Key」或「默认 Key」去查账户剩余额度
+// 仅对支持 /user/balance 接口的服务（如 DeepSeek）有效
+app.post('/api/balance', async (req, res) => {
+  const { encrypted, baseUrl } = req.body || {};
+
+  let apiKey;
+  let useBaseUrl;
+
+  if (encrypted) {
+    try {
+      apiKey = decrypt(encrypted);
+    } catch (e) {
+      return res.status(400).json({ error: 'invalid encrypted key' });
+    }
+    useBaseUrl = String(baseUrl || '').trim();
+    if (!useBaseUrl) return res.status(400).json({ error: 'missing baseUrl' });
+  } else if (DEFAULT_API_KEY && DEFAULT_BASE_URL) {
+    apiKey = DEFAULT_API_KEY;
+    useBaseUrl = DEFAULT_BASE_URL;
+  } else {
+    return res.status(400).json({ error: 'no_key' });
+  }
+
+  const balanceUrl = useBaseUrl.replace(/\/+$/, '') + '/user/balance';
+  try {
+    const upstream = await fetch(balanceUrl, {
+      headers: { Authorization: 'Bearer ' + apiKey },
+    });
+    if (!upstream.ok) {
+      return res.status(upstream.status).json({ error: 'balance_fetch_failed', detail: String(await upstream.text().catch(() => '')).slice(0, 300) });
+    }
+    const data = await upstream.json();
+    // DeepSeek 返回：{ is_available, balance_infos: [{ currency, total_balance, granted_balance, topped_up_balance }] }
+    res.json(data);
+  } catch (e) {
+    return res.status(502).json({ error: 'balance_unreachable' });
+  }
+});
+
 // 代理 chat：
 // - 前端传 encrypted → 解密用「用户自己的 Key」
 // - 前端不传 encrypted → 用「管理员默认 Key」（访客零配置）
